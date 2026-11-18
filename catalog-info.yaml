@@ -2,7 +2,7 @@ apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: diq-agent-service
-  description: LangGraph4j triage & drafting graphs, tools, Case Copilot, and CI evals
+  description: LangGraph4j triage and drafting graphs, tools, Case Copilot, and CI evals
 spec:
   type: service
   lifecycle: experimental

@@ -1,6 +1,6 @@
 # diq-agent-service
 
-LangGraph4j triage & drafting graphs, tools, Case Copilot, and CI evals
+LangGraph4j triage and drafting graphs, tools, Case Copilot, and CI evals
 
 - **Port**: 8085
 - **Backing Store**: PostgreSQL (agent_db)
@@ -8,5 +8,5 @@ LangGraph4j triage & drafting graphs, tools, Case Copilot, and CI evals
 ## Verify
 
 ```powershell
-.\mvnw.cmd verify
+.\gradlew.bat check
 ```
