@@ -1,0 +1,244 @@
+package io.disputeiq.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.sun.net.httpserver.HttpServer;
+import io.disputeiq.agent.api.AgentTriageResponse;
+import io.disputeiq.agent.api.RecommendationListResponse;
+import io.disputeiq.agent.api.TriageCaseRequest;
+import io.disputeiq.agent.domain.CitationRef;
+import io.disputeiq.agent.domain.EvalSuiteReport;
+import io.disputeiq.agent.domain.TriageDecision;
+import io.disputeiq.agent.infrastructure.RestClientKnowledgeRetrievalAdapter;
+import io.disputeiq.platform.tenancy.TenantId;
+import io.disputeiq.platform.web.CorrelationHeaders;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
+class AgentControllerIntegrationTest {
+
+    private static HttpServer knowledgeServer;
+
+    @Autowired private TestRestTemplate restTemplate;
+    @Autowired private JdbcClient jdbcClient;
+
+    @BeforeAll
+    static void startMockKnowledgeService() throws IOException {
+        knowledgeServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        knowledgeServer.createContext(
+                "/api/v1/knowledge/search",
+                exchange -> {
+                    String reqBody =
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8);
+                    String matchedCode = extractReasonCode(reqBody);
+                    CitationRef ref =
+                            RestClientKnowledgeRetrievalAdapter.fallbackForReasonCode(matchedCode)
+                                    .get(0);
+                    String json =
+                            String.format(
+                                    """
+                                    {
+                                      "items": [
+                                        {
+                                          "ruleCode": "%s",
+                                          "title": "%s",
+                                          "content": "%s"
+                                        }
+                                      ]
+                                    }
+                                    """,
+                                    ref.ruleCode(), ref.title(), ref.snippet());
+                    byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, bytes.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(bytes);
+                    }
+                });
+        knowledgeServer.start();
+    }
+
+    @AfterAll
+    static void stopMockKnowledgeService() {
+        if (knowledgeServer != null) {
+            knowledgeServer.stop(0);
+        }
+    }
+
+    @DynamicPropertySource
+    static void registerKnowledgeUrl(DynamicPropertyRegistry registry) {
+        registry.add(
+                "diq.agent.knowledge-service-url",
+                () -> "http://127.0.0.1:" + knowledgeServer.getAddress().getPort());
+    }
+
+    @Test
+    void runsStatefulGraphPersistsCheckpointsAndOutboxScrubsPiiAndIsolatesTenants() {
+        TenantId alpha = TenantId.random();
+        TenantId beta = TenantId.random();
+        UUID caseId = UUID.randomUUID();
+
+        TriageCaseRequest request =
+                new TriageCaseRequest(
+                        caseId,
+                        "VROL-AGENT-9042",
+                        "10.4-CARD-ABSENT-FRAUD",
+                        48500L,
+                        "USD",
+                        "CloudScale Hosting Co",
+                        "Unauthorized charge on card 4111-1111-1111-1111 by alice@alpha.example.",
+                        2,
+                        List.of(
+                                "Receipt matched device fingerprint dfp_99281a for card 4111-1111-1111-1111."));
+
+        ResponseEntity<AgentTriageResponse> triaged =
+                restTemplate.exchange(
+                        "/api/v1/agent/triage",
+                        HttpMethod.POST,
+                        withTenant(alpha, request),
+                        AgentTriageResponse.class);
+        assertThat(triaged.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(triaged.getBody()).isNotNull();
+        assertThat(triaged.getBody().decision()).isEqualTo(TriageDecision.RECOMMEND_REPRESENTMENT);
+        assertThat(triaged.getBody().groundednessScore()).isEqualTo(1.0d);
+        assertThat(triaged.getBody().citationPrecision()).isEqualTo(1.0d);
+        assertThat(triaged.getBody().stepTraces()).hasSize(6);
+        assertThat(triaged.getBody().citations())
+                .extracting(c -> c.ruleCode())
+                .contains("RULE-VISA-10.4-CE30");
+        assertThat(triaged.getBody().representmentDraft())
+                .contains("[RULE-VISA-10.4-CE30]")
+                .doesNotContain("4111-1111-1111-1111")
+                .doesNotContain("alice@alpha.example");
+
+        Integer ckptCount =
+                jdbcClient
+                        .sql(
+                                "SELECT COUNT(*) FROM agent_run_checkpoint WHERE tenant_id = :tenantId AND case_id = :caseId")
+                        .param("tenantId", alpha.value())
+                        .param("caseId", caseId)
+                        .query(Integer.class)
+                        .single();
+        assertThat(ckptCount).isEqualTo(6);
+
+        Integer outboxCount =
+                jdbcClient
+                        .sql(
+                                "SELECT COUNT(*) FROM outbox_event WHERE tenant_id = :tenantId AND aggregate_id = :caseId")
+                        .param("tenantId", alpha.value())
+                        .param("caseId", caseId.toString())
+                        .query(Integer.class)
+                        .single();
+        assertThat(outboxCount).isEqualTo(2);
+
+        ResponseEntity<RecommendationListResponse> alphaRecs =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations?caseId=" + caseId,
+                        HttpMethod.GET,
+                        withTenant(alpha, null),
+                        RecommendationListResponse.class);
+        assertThat(alphaRecs.getBody()).isNotNull();
+        assertThat(alphaRecs.getBody().items()).hasSize(1);
+
+        ResponseEntity<RecommendationListResponse> betaRecs =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations",
+                        HttpMethod.GET,
+                        withTenant(beta, null),
+                        RecommendationListResponse.class);
+        assertThat(betaRecs.getBody()).isNotNull();
+        assertThat(betaRecs.getBody().items()).isEmpty();
+
+        ResponseEntity<EvalSuiteReport> evalReport =
+                restTemplate.exchange(
+                        "/api/v1/agent/evals/run",
+                        HttpMethod.POST,
+                        withTenant(alpha, null),
+                        EvalSuiteReport.class);
+        assertThat(evalReport.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(evalReport.getBody()).isNotNull();
+        assertThat(evalReport.getBody().passedGate()).isTrue();
+    }
+
+    @Test
+    void rejectsMissingTenantAndInvalidPayloads() {
+        ResponseEntity<ProblemDetail> missingTenant =
+                restTemplate.getForEntity("/api/v1/agent/recommendations", ProblemDetail.class);
+        assertThat(missingTenant.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        HttpHeaders badHeaders = new HttpHeaders();
+        badHeaders.set(CorrelationHeaders.TENANT_ID, "not-a-uuid");
+        ResponseEntity<ProblemDetail> badTenant =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations",
+                        HttpMethod.GET,
+                        new HttpEntity<>(badHeaders),
+                        ProblemDetail.class);
+        assertThat(badTenant.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        TenantId tenant = TenantId.random();
+        ResponseEntity<ProblemDetail> badReq =
+                restTemplate.exchange(
+                        "/api/v1/agent/triage",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                new TriageCaseRequest(
+                                        UUID.randomUUID(),
+                                        null,
+                                        " ",
+                                        1000L,
+                                        "USD",
+                                        " ",
+                                        null,
+                                        0,
+                                        null)),
+                        ProblemDetail.class);
+        assertThat(badReq.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    private static String extractReasonCode(String reqBody) {
+        for (String code :
+                List.of(
+                        "10.4-CARD-ABSENT-FRAUD",
+                        "13.1-MERCHANDISE-NOT-RECEIVED",
+                        "12.6-DUPLICATE-PROCESSING",
+                        "13.7-CANCELLED-RECURRING",
+                        "13.6-CREDIT-NOT-PROCESSED")) {
+            if (reqBody.contains(code)) {
+                return code;
+            }
+        }
+        return "10.4-CARD-ABSENT-FRAUD";
+    }
+
+    private static <T> HttpEntity<T> withTenant(TenantId tenantId, T body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(CorrelationHeaders.TENANT_ID, tenantId.toString());
+        return new HttpEntity<>(body, headers);
+    }
+}
