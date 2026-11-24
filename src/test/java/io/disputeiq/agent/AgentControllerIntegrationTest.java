@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
 import io.disputeiq.agent.api.AgentTriageResponse;
+import io.disputeiq.agent.api.CaseCopilotRequest;
 import io.disputeiq.agent.api.RecommendationListResponse;
 import io.disputeiq.agent.api.TriageCaseRequest;
 import io.disputeiq.agent.domain.CitationRef;
@@ -182,6 +183,33 @@ class AgentControllerIntegrationTest {
         assertThat(evalReport.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(evalReport.getBody()).isNotNull();
         assertThat(evalReport.getBody().passedGate()).isTrue();
+
+        CaseCopilotRequest copilotRequest =
+                new CaseCopilotRequest(
+                        caseId,
+                        "VROL-AGENT-9042",
+                        "10.4-CARD-ABSENT-FRAUD",
+                        48500L,
+                        "USD",
+                        "CloudScale Hosting Co",
+                        "Card 4111-1111-1111-1111 disputed by alice@alpha.example.",
+                        "What evidence is missing and which rulebook citations apply?",
+                        List.of("Device fingerprint dfp_99281a verified across 2 prior charges."),
+                        List.of());
+        ResponseEntity<String> sseReply =
+                restTemplate.exchange(
+                        "/api/v1/agent/chat/stream",
+                        HttpMethod.POST,
+                        withTenant(alpha, copilotRequest),
+                        String.class);
+        assertThat(sseReply.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(sseReply.getBody())
+                .contains("event:citations")
+                .contains("event:token")
+                .contains("event:done")
+                .contains("RULE-VISA-10.4-CE30")
+                .doesNotContain("4111-1111-1111-1111")
+                .doesNotContain("alice@alpha.example");
     }
 
     @Test

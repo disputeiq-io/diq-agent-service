@@ -1,6 +1,7 @@
 package io.disputeiq.agent.infrastructure;
 
 import io.disputeiq.agent.application.AgentTriageGraphUseCase;
+import io.disputeiq.agent.application.CaseCopilotUseCase;
 import io.disputeiq.agent.application.TriageEvalHarnessUseCase;
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
 import io.disputeiq.agent.domain.KnowledgeRetrievalPort;
@@ -53,5 +54,16 @@ public class AgentConfig {
     public TriageEvalHarnessUseCase triageEvalHarnessUseCase(
             AgentTriageGraphUseCase triageUseCase) {
         return new TriageEvalHarnessUseCase(triageUseCase);
+    }
+
+    @Bean
+    public CaseCopilotUseCase caseCopilotUseCase(
+            KnowledgeRetrievalPort knowledgePort,
+            PiiRedactor piiRedactor,
+            GroundednessJudge groundednessJudge,
+            TenantTokenBudget tokenBudget,
+            Clock clock) {
+        return new CaseCopilotUseCase(
+                knowledgePort, piiRedactor, groundednessJudge, tokenBudget, clock);
     }
 }
