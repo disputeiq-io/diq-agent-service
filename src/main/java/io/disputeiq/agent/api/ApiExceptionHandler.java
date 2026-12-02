@@ -1,5 +1,6 @@
 package io.disputeiq.agent.api;
 
+import io.disputeiq.agent.application.RecommendationNotFoundException;
 import io.disputeiq.agent.application.TokenBudgetExceededException;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,15 @@ public class ApiExceptionHandler {
                         HttpStatus.BAD_REQUEST, "Agent triage request validation failed");
         problem.setType(URI.create("https://disputeiq.io/errors/validation-failed"));
         problem.setTitle("Validation Failed");
+        return problem;
+    }
+
+    @ExceptionHandler(RecommendationNotFoundException.class)
+    public ProblemDetail handleRecommendationNotFound(RecommendationNotFoundException ex) {
+        ProblemDetail problem =
+                ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setType(URI.create("https://disputeiq.io/errors/recommendation-not-found"));
+        problem.setTitle("Recommendation Not Found");
         return problem;
     }
 

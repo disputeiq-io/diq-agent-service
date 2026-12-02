@@ -3,10 +3,12 @@ package io.disputeiq.agent.api;
 import io.disputeiq.agent.application.AgentTriageGraphUseCase;
 import io.disputeiq.agent.application.CaseCopilotCommand;
 import io.disputeiq.agent.application.CaseCopilotUseCase;
+import io.disputeiq.agent.application.RecordRecommendationReviewCommand;
 import io.disputeiq.agent.application.TriageCaseCommand;
 import io.disputeiq.agent.application.TriageEvalHarnessUseCase;
 import io.disputeiq.agent.domain.CaseCopilotReply;
 import io.disputeiq.agent.domain.EvalSuiteReport;
+import io.disputeiq.agent.domain.RecommendationReview;
 import io.disputeiq.agent.domain.TriageRecommendation;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -17,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -71,6 +74,20 @@ public class AgentController {
                         .map(AgentTriageResponse::fromDomain)
                         .toList();
         return new RecommendationListResponse(items);
+    }
+
+    @PostMapping("/recommendations/{recommendationId}/review")
+    public ResponseEntity<RecommendationReviewResponse> recordReview(
+            @PathVariable UUID recommendationId, @Valid @RequestBody RecordReviewRequest request) {
+        RecommendationReview review =
+                triageUseCase.recordReview(
+                        new RecordRecommendationReviewCommand(
+                                recommendationId,
+                                request.targetState(),
+                                request.finalDraft(),
+                                request.reviewerId()));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(RecommendationReviewResponse.fromDomain(review));
     }
 
     @PostMapping("/evals/run")

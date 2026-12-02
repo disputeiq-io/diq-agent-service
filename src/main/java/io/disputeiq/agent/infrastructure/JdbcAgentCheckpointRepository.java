@@ -4,8 +4,11 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
+import io.disputeiq.agent.domain.AnalystFeedbackAction;
 import io.disputeiq.agent.domain.CitationRef;
 import io.disputeiq.agent.domain.GraphStepTrace;
+import io.disputeiq.agent.domain.RecommendationReview;
+import io.disputeiq.agent.domain.ReviewTargetState;
 import io.disputeiq.agent.domain.TriageDecision;
 import io.disputeiq.agent.domain.TriageRecommendation;
 import io.disputeiq.events.v1.AiCaseTriagedEvent;
@@ -17,6 +20,8 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -153,6 +158,23 @@ public class JdbcAgentCheckpointRepository implements AgentCheckpointRepository 
         return rec;
     }
 
+    private static final String TOPIC_RECOMMENDATION_REVIEWED = "ai.recommendation.reviewed.v1";
+
+    private static final String SELECT_RECOMMENDATION_WITH_REVIEW =
+            """
+            SELECT t.id, t.tenant_id, t.case_id, t.reason_code, t.decision, t.confidence_score,
+                   t.groundedness_score, t.citation_precision, t.prompt_version,
+                   t.evidence_gaps_json, t.representment_draft, t.citations_json,
+                   t.step_traces_json, t.created_at,
+                   r.id AS review_id, r.action AS review_action, r.target_state AS review_target_state,
+                   r.original_draft AS review_original_draft, r.final_draft AS review_final_draft,
+                   r.was_edited AS review_was_edited, r.char_delta AS review_char_delta,
+                   r.reviewer_id AS review_reviewer_id, r.submitted_at AS review_submitted_at
+              FROM triage_recommendation t
+              LEFT JOIN recommendation_review r
+                ON r.tenant_id = t.tenant_id AND r.recommendation_id = t.id
+            """;
+
     @Override
     @Transactional(readOnly = true)
     public List<TriageRecommendation> findByTenant(TenantId tenantId, UUID caseId) {
@@ -160,34 +182,103 @@ public class JdbcAgentCheckpointRepository implements AgentCheckpointRepository 
         if (caseId == null) {
             return jdbcClient
                     .sql(
-                            """
-                            SELECT id, tenant_id, case_id, reason_code, decision, confidence_score,
-                                   groundedness_score, citation_precision, prompt_version,
-                                   evidence_gaps_json, representment_draft, citations_json,
-                                   step_traces_json, created_at
-                              FROM triage_recommendation
-                             WHERE tenant_id = :tenantId
-                             ORDER BY created_at DESC
-                            """)
+                            SELECT_RECOMMENDATION_WITH_REVIEW
+                                    + " WHERE t.tenant_id = :tenantId ORDER BY t.created_at DESC")
                     .param("tenantId", tenantId.value())
                     .query(this::mapRow)
                     .list();
         }
         return jdbcClient
                 .sql(
-                        """
-                        SELECT id, tenant_id, case_id, reason_code, decision, confidence_score,
-                               groundedness_score, citation_precision, prompt_version,
-                               evidence_gaps_json, representment_draft, citations_json,
-                               step_traces_json, created_at
-                          FROM triage_recommendation
-                         WHERE tenant_id = :tenantId AND case_id = :caseId
-                         ORDER BY created_at DESC
-                        """)
+                        SELECT_RECOMMENDATION_WITH_REVIEW
+                                + " WHERE t.tenant_id = :tenantId AND t.case_id = :caseId"
+                                + " ORDER BY t.created_at DESC")
                 .param("tenantId", tenantId.value())
                 .param("caseId", caseId)
                 .query(this::mapRow)
                 .list();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<TriageRecommendation> findRecommendationById(
+            TenantId tenantId, UUID recommendationId) {
+        rlsContext.apply(jdbcClient, tenantId);
+        return jdbcClient
+                .sql(
+                        SELECT_RECOMMENDATION_WITH_REVIEW
+                                + " WHERE t.tenant_id = :tenantId AND t.id = :recommendationId")
+                .param("tenantId", tenantId.value())
+                .param("recommendationId", recommendationId)
+                .query(this::mapRow)
+                .optional();
+    }
+
+    @Override
+    @Transactional
+    public RecommendationReview saveReview(RecommendationReview review) {
+        rlsContext.apply(jdbcClient, review.tenantId());
+        OffsetDateTime submittedAt = OffsetDateTime.ofInstant(review.submittedAt(), ZoneOffset.UTC);
+
+        jdbcClient
+                .sql(
+                        """
+                        DELETE FROM recommendation_review
+                         WHERE tenant_id = :tenantId AND recommendation_id = :recommendationId
+                        """)
+                .param("tenantId", review.tenantId().value())
+                .param("recommendationId", review.recommendationId())
+                .update();
+
+        jdbcClient
+                .sql(
+                        """
+                        INSERT INTO recommendation_review (
+                            id, tenant_id, recommendation_id, case_id, action, target_state,
+                            original_draft, final_draft, was_edited, char_delta, reviewer_id,
+                            submitted_at
+                        ) VALUES (
+                            :id, :tenantId, :recommendationId, :caseId, :action, :targetState,
+                            :originalDraft, :finalDraft, :wasEdited, :charDelta, :reviewerId,
+                            :submittedAt
+                        )
+                        """)
+                .param("id", review.reviewId())
+                .param("tenantId", review.tenantId().value())
+                .param("recommendationId", review.recommendationId())
+                .param("caseId", review.caseId())
+                .param("action", review.action().name())
+                .param("targetState", review.targetState().name())
+                .param("originalDraft", review.originalDraft())
+                .param("finalDraft", review.finalDraft())
+                .param("wasEdited", review.wasEdited())
+                .param("charDelta", review.charDelta())
+                .param("reviewerId", review.reviewerId())
+                .param("submittedAt", submittedAt)
+                .update();
+
+        UUID eventId = UUID.randomUUID();
+        Map<String, Object> payload =
+                Map.ofEntries(
+                        Map.entry("eventId", eventId.toString()),
+                        Map.entry("tenantId", review.tenantId().toString()),
+                        Map.entry("reviewId", review.reviewId().toString()),
+                        Map.entry("recommendationId", review.recommendationId().toString()),
+                        Map.entry("caseId", review.caseId().toString()),
+                        Map.entry("action", review.action().name()),
+                        Map.entry("targetState", review.targetState().name()),
+                        Map.entry("wasEdited", review.wasEdited()),
+                        Map.entry("charDelta", review.charDelta()),
+                        Map.entry("reviewerId", review.reviewerId()),
+                        Map.entry("submittedAt", review.submittedAt().toString()));
+        insertOutbox(
+                eventId,
+                review.tenantId(),
+                review.caseId(),
+                TOPIC_RECOMMENDATION_REVIEWED,
+                payload,
+                submittedAt);
+        return review;
     }
 
     private void insertOutbox(
@@ -221,10 +312,31 @@ public class JdbcAgentCheckpointRepository implements AgentCheckpointRepository 
     }
 
     private TriageRecommendation mapRow(ResultSet rs, int rowNum) throws SQLException {
+        UUID recId = rs.getObject("id", UUID.class);
+        TenantId tenantId = new TenantId(rs.getObject("tenant_id", UUID.class));
+        UUID caseId = rs.getObject("case_id", UUID.class);
+        UUID reviewId = rs.getObject("review_id", UUID.class);
+        RecommendationReview review =
+                reviewId == null
+                        ? null
+                        : new RecommendationReview(
+                                reviewId,
+                                tenantId,
+                                recId,
+                                caseId,
+                                AnalystFeedbackAction.valueOf(rs.getString("review_action")),
+                                ReviewTargetState.valueOf(rs.getString("review_target_state")),
+                                rs.getString("review_original_draft"),
+                                rs.getString("review_final_draft"),
+                                rs.getBoolean("review_was_edited"),
+                                rs.getInt("review_char_delta"),
+                                rs.getString("review_reviewer_id"),
+                                rs.getObject("review_submitted_at", OffsetDateTime.class)
+                                        .toInstant());
         return new TriageRecommendation(
-                rs.getObject("id", UUID.class),
-                new TenantId(rs.getObject("tenant_id", UUID.class)),
-                rs.getObject("case_id", UUID.class),
+                recId,
+                tenantId,
+                caseId,
                 rs.getString("reason_code"),
                 TriageDecision.valueOf(rs.getString("decision")),
                 rs.getDouble("confidence_score"),
@@ -235,7 +347,8 @@ public class JdbcAgentCheckpointRepository implements AgentCheckpointRepository 
                 rs.getString("representment_draft"),
                 fromJson(rs.getString("citations_json"), CITATION_LIST_TYPE),
                 fromJson(rs.getString("step_traces_json"), TRACE_LIST_TYPE),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                review);
     }
 
     private String toJson(Object value) {

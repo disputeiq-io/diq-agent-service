@@ -21,7 +21,41 @@ public record TriageRecommendation(
         String representmentDraft,
         List<CitationRef> citations,
         List<GraphStepTrace> stepTraces,
-        Instant createdAt) {
+        Instant createdAt,
+        RecommendationReview analystReview) {
+
+    public TriageRecommendation(
+            UUID recommendationId,
+            TenantId tenantId,
+            UUID caseId,
+            String reasonCode,
+            TriageDecision decision,
+            double confidenceScore,
+            double groundednessScore,
+            double citationPrecision,
+            String promptVersion,
+            List<String> evidenceGaps,
+            String representmentDraft,
+            List<CitationRef> citations,
+            List<GraphStepTrace> stepTraces,
+            Instant createdAt) {
+        this(
+                recommendationId,
+                tenantId,
+                caseId,
+                reasonCode,
+                decision,
+                confidenceScore,
+                groundednessScore,
+                citationPrecision,
+                promptVersion,
+                evidenceGaps,
+                representmentDraft,
+                citations,
+                stepTraces,
+                createdAt,
+                null);
+    }
 
     public TriageRecommendation {
         Objects.requireNonNull(recommendationId, "recommendationId must not be null");

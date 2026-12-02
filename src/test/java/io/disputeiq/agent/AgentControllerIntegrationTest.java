@@ -6,9 +6,13 @@ import com.sun.net.httpserver.HttpServer;
 import io.disputeiq.agent.api.AgentTriageResponse;
 import io.disputeiq.agent.api.CaseCopilotRequest;
 import io.disputeiq.agent.api.RecommendationListResponse;
+import io.disputeiq.agent.api.RecommendationReviewResponse;
+import io.disputeiq.agent.api.RecordReviewRequest;
 import io.disputeiq.agent.api.TriageCaseRequest;
+import io.disputeiq.agent.domain.AnalystFeedbackAction;
 import io.disputeiq.agent.domain.CitationRef;
 import io.disputeiq.agent.domain.EvalSuiteReport;
+import io.disputeiq.agent.domain.ReviewTargetState;
 import io.disputeiq.agent.domain.TriageDecision;
 import io.disputeiq.agent.infrastructure.RestClientKnowledgeRetrievalAdapter;
 import io.disputeiq.platform.tenancy.TenantId;
@@ -247,6 +251,159 @@ class AgentControllerIntegrationTest {
                                         null)),
                         ProblemDetail.class);
         assertThat(badReq.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void persistsAnalystReviewWithPiiScrubbingOutboxAndTenantIsolation() {
+        TenantId alpha = TenantId.random();
+        TenantId beta = TenantId.random();
+        UUID caseId = UUID.randomUUID();
+
+        ResponseEntity<AgentTriageResponse> triaged =
+                restTemplate.exchange(
+                        "/api/v1/agent/triage",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                new TriageCaseRequest(
+                                        caseId,
+                                        "VROL-REVIEW-101",
+                                        "10.4-CARD-ABSENT-FRAUD",
+                                        48500L,
+                                        "USD",
+                                        "CloudScale Hosting Co",
+                                        "Cardholder claims unauthorized transaction.",
+                                        2,
+                                        List.of("Device fingerprint dfp_1122 matched."))),
+                        AgentTriageResponse.class);
+        assertThat(triaged.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(triaged.getBody()).isNotNull();
+        UUID recId = triaged.getBody().recommendationId();
+        String originalDraft = triaged.getBody().representmentDraft().strip();
+
+        ResponseEntity<RecommendationReviewResponse> editedResp =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/" + recId + "/review",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                new RecordReviewRequest(
+                                        ReviewTargetState.RESPONDED,
+                                        "Edited draft with synthetic PAN 4111-1111-1111-1111 and alice@alpha.example",
+                                        "analyst@alpha.example")),
+                        RecommendationReviewResponse.class);
+        assertThat(editedResp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        RecommendationReviewResponse editedBody = editedResp.getBody();
+        assertThat(editedBody).isNotNull();
+        String expectedCleanFinal =
+                "Edited draft with synthetic PAN ****-****-****-1111 and [REDACTED_EMAIL]";
+        assertThat(editedBody.action()).isEqualTo(AnalystFeedbackAction.EDITED_BY_ANALYST);
+        assertThat(editedBody.targetState()).isEqualTo(ReviewTargetState.RESPONDED);
+        assertThat(editedBody.wasEdited()).isTrue();
+        assertThat(editedBody.finalDraft())
+                .isEqualTo(expectedCleanFinal)
+                .doesNotContain("4111-1111-1111-1111")
+                .doesNotContain("alice@alpha.example");
+        assertThat(editedBody.charDelta())
+                .isEqualTo(expectedCleanFinal.length() - originalDraft.length());
+        assertThat(editedBody.reviewerId()).isEqualTo("analyst@alpha.example");
+        assertThat(editedBody.submittedAt()).isNotNull();
+
+        Integer reviewedOutboxCount =
+                jdbcClient
+                        .sql(
+                                """
+                                SELECT COUNT(*)
+                                  FROM outbox_event
+                                 WHERE tenant_id = :tenantId
+                                   AND topic = 'ai.recommendation.reviewed.v1'
+                                   AND aggregate_id = :caseId
+                                """)
+                        .param("tenantId", alpha.value())
+                        .param("caseId", caseId.toString())
+                        .query(Integer.class)
+                        .single();
+        assertThat(reviewedOutboxCount).isEqualTo(1);
+
+        ResponseEntity<RecommendationListResponse> listResp =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations?caseId=" + caseId,
+                        HttpMethod.GET,
+                        withTenant(alpha, null),
+                        RecommendationListResponse.class);
+        assertThat(listResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(listResp.getBody()).isNotNull();
+        RecommendationReviewResponse hydratedReview =
+                listResp.getBody().items().get(0).analystReview();
+        assertThat(hydratedReview).isNotNull();
+        assertThat(hydratedReview.action()).isEqualTo(AnalystFeedbackAction.EDITED_BY_ANALYST);
+        assertThat(hydratedReview.targetState()).isEqualTo(ReviewTargetState.RESPONDED);
+        assertThat(hydratedReview.finalDraft()).isEqualTo(expectedCleanFinal);
+        assertThat(hydratedReview.wasEdited()).isTrue();
+        assertThat(hydratedReview.charDelta())
+                .isEqualTo(expectedCleanFinal.length() - originalDraft.length());
+        assertThat(hydratedReview.reviewerId()).isEqualTo("analyst@alpha.example");
+        assertThat(hydratedReview.submittedAt()).isNotNull();
+
+        ResponseEntity<ProblemDetail> betaForbidden =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/" + recId + "/review",
+                        HttpMethod.POST,
+                        withTenant(
+                                beta,
+                                new RecordReviewRequest(
+                                        ReviewTargetState.RESPONDED,
+                                        "Cross-tenant attempt",
+                                        "attacker@beta.example")),
+                        ProblemDetail.class);
+        assertThat(betaForbidden.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        ResponseEntity<ProblemDetail> blankDraft =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/" + recId + "/review",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                new RecordReviewRequest(
+                                        ReviewTargetState.RESPONDED,
+                                        "   ",
+                                        "analyst@alpha.example")),
+                        ProblemDetail.class);
+        assertThat(blankDraft.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        ResponseEntity<RecommendationReviewResponse> acceptedAsIs =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/" + recId + "/review",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                new RecordReviewRequest(
+                                        ReviewTargetState.RESPONDED, originalDraft, null)),
+                        RecommendationReviewResponse.class);
+        assertThat(acceptedAsIs.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(acceptedAsIs.getBody()).isNotNull();
+        assertThat(acceptedAsIs.getBody().action()).isEqualTo(AnalystFeedbackAction.ACCEPTED_AS_IS);
+        assertThat(acceptedAsIs.getBody().wasEdited()).isFalse();
+        assertThat(acceptedAsIs.getBody().charDelta()).isZero();
+        assertThat(acceptedAsIs.getBody().reviewerId()).isEqualTo("analyst@disputeiq.local");
+
+        ResponseEntity<RecommendationReviewResponse> rejectedLiability =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/" + recId + "/review",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                new RecordReviewRequest(
+                                        ReviewTargetState.ACCEPTED_LIABILITY,
+                                        "Accepting liability after manual review.",
+                                        "lead@alpha.example")),
+                        RecommendationReviewResponse.class);
+        assertThat(rejectedLiability.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(rejectedLiability.getBody()).isNotNull();
+        assertThat(rejectedLiability.getBody().action())
+                .isEqualTo(AnalystFeedbackAction.REJECTED_LIABILITY_ACCEPTED);
+        assertThat(rejectedLiability.getBody().targetState())
+                .isEqualTo(ReviewTargetState.ACCEPTED_LIABILITY);
     }
 
     private static String extractReasonCode(String reqBody) {

@@ -1,10 +1,13 @@
 package io.disputeiq.agent.application;
 
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
+import io.disputeiq.agent.domain.AnalystFeedbackAction;
 import io.disputeiq.agent.domain.CitationRef;
 import io.disputeiq.agent.domain.GraphNodeName;
 import io.disputeiq.agent.domain.GraphStepTrace;
 import io.disputeiq.agent.domain.KnowledgeRetrievalPort;
+import io.disputeiq.agent.domain.RecommendationReview;
+import io.disputeiq.agent.domain.ReviewTargetState;
 import io.disputeiq.agent.domain.TriageDecision;
 import io.disputeiq.agent.domain.TriageRecommendation;
 import io.disputeiq.platform.ai.GroundednessJudge;
@@ -185,6 +188,54 @@ public class AgentTriageGraphUseCase {
 
     public List<TriageRecommendation> listForCurrentTenant(UUID caseId) {
         return checkpointRepository.findByTenant(TenantContext.require(), caseId);
+    }
+
+    public RecommendationReview recordReview(RecordRecommendationReviewCommand command) {
+        Objects.requireNonNull(command, "command must not be null");
+        TenantId tenantId = TenantContext.require();
+        TriageRecommendation rec =
+                checkpointRepository
+                        .findRecommendationById(tenantId, command.recommendationId())
+                        .orElseThrow(
+                                () ->
+                                        new RecommendationNotFoundException(
+                                                command.recommendationId()));
+
+        String cleanFinal = piiRedactor.redact(command.finalDraft().strip()).redactedText();
+        String originalDraft = rec.representmentDraft().strip();
+        boolean wasEdited = !cleanFinal.equals(originalDraft);
+        int charDelta = cleanFinal.length() - originalDraft.length();
+        AnalystFeedbackAction action = classifyAction(command.targetState(), wasEdited);
+        String reviewerId =
+                (command.reviewerId() == null || command.reviewerId().isBlank())
+                        ? "analyst@disputeiq.local"
+                        : command.reviewerId().strip();
+
+        RecommendationReview review =
+                new RecommendationReview(
+                        UUID.randomUUID(),
+                        tenantId,
+                        rec.recommendationId(),
+                        rec.caseId(),
+                        action,
+                        command.targetState(),
+                        originalDraft,
+                        cleanFinal,
+                        wasEdited,
+                        charDelta,
+                        reviewerId,
+                        clock.instant());
+        return checkpointRepository.saveReview(review);
+    }
+
+    private static AnalystFeedbackAction classifyAction(
+            ReviewTargetState targetState, boolean wasEdited) {
+        if (targetState == ReviewTargetState.ACCEPTED_LIABILITY) {
+            return AnalystFeedbackAction.REJECTED_LIABILITY_ACCEPTED;
+        }
+        return wasEdited
+                ? AnalystFeedbackAction.EDITED_BY_ANALYST
+                : AnalystFeedbackAction.ACCEPTED_AS_IS;
     }
 
     private ScrubbedContext scrubPii(TriageCaseCommand command) {
