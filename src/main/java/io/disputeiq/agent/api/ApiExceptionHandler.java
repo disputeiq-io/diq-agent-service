@@ -3,6 +3,7 @@ package io.disputeiq.agent.api;
 import io.disputeiq.agent.application.RecommendationNotFoundException;
 import io.disputeiq.agent.application.TokenBudgetExceededException;
 import java.net.URI;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -38,6 +39,17 @@ public class ApiExceptionHandler {
                 ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
         problem.setType(URI.create("https://disputeiq.io/errors/token-budget-exceeded"));
         problem.setTitle("Tenant Token Budget Exceeded");
+        return problem;
+    }
+
+    @ExceptionHandler(DuplicateKeyException.class)
+    public ProblemDetail handleDuplicateKey(DuplicateKeyException ex) {
+        ProblemDetail problem =
+                ProblemDetail.forStatusAndDetail(
+                        HttpStatus.CONFLICT,
+                        "Concurrent review update conflict for recommendation");
+        problem.setType(URI.create("https://disputeiq.io/errors/review-conflict"));
+        problem.setTitle("Recommendation Review Conflict");
         return problem;
     }
 }

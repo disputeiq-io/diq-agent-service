@@ -371,6 +371,19 @@ class AgentControllerIntegrationTest {
                         ProblemDetail.class);
         assertThat(blankDraft.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
+        ResponseEntity<ProblemDetail> oversizedReviewer =
+                restTemplate.exchange(
+                        "/api/v1/agent/recommendations/" + recId + "/review",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                new RecordReviewRequest(
+                                        ReviewTargetState.RESPONDED,
+                                        "Valid draft text",
+                                        "a".repeat(129))),
+                        ProblemDetail.class);
+        assertThat(oversizedReviewer.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
         ResponseEntity<RecommendationReviewResponse> acceptedAsIs =
                 restTemplate.exchange(
                         "/api/v1/agent/recommendations/" + recId + "/review",
