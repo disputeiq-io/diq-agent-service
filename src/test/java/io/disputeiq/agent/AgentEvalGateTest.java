@@ -9,6 +9,7 @@ import io.disputeiq.agent.application.TriageCaseCommand;
 import io.disputeiq.agent.application.TriageEvalHarnessUseCase;
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
 import io.disputeiq.agent.domain.EvalSuiteReport;
+import io.disputeiq.agent.domain.RecommendationReview;
 import io.disputeiq.agent.domain.TriageDecision;
 import io.disputeiq.agent.domain.TriageRecommendation;
 import io.disputeiq.agent.infrastructure.RestClientKnowledgeRetrievalAdapter;
@@ -21,6 +22,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
@@ -107,6 +109,7 @@ class AgentEvalGateTest {
 
     private static AgentCheckpointRepository inMemoryRepo() {
         CopyOnWriteArrayList<TriageRecommendation> stored = new CopyOnWriteArrayList<>();
+        CopyOnWriteArrayList<RecommendationReview> reviews = new CopyOnWriteArrayList<>();
         return new AgentCheckpointRepository() {
             @Override
             public TriageRecommendation saveRecommendationAndCheckpoints(
@@ -121,6 +124,26 @@ class AgentEvalGateTest {
                         .filter(r -> r.tenantId().equals(tenantId))
                         .filter(r -> caseId == null || r.caseId().equals(caseId))
                         .toList();
+            }
+
+            @Override
+            public Optional<TriageRecommendation> findRecommendationById(
+                    TenantId tenantId, UUID recommendationId) {
+                return stored.stream()
+                        .filter(r -> r.tenantId().equals(tenantId))
+                        .filter(r -> r.recommendationId().equals(recommendationId))
+                        .findFirst();
+            }
+
+            @Override
+            public RecommendationReview saveReview(RecommendationReview review) {
+                reviews.removeIf(
+                        existing ->
+                                existing.tenantId().equals(review.tenantId())
+                                        && existing.recommendationId()
+                                                .equals(review.recommendationId()));
+                reviews.add(review);
+                return review;
             }
         };
     }

@@ -23,7 +23,8 @@ public record AgentTriageResponse(
         String representmentDraft,
         List<CitationRef> citations,
         List<GraphStepTrace> stepTraces,
-        Instant createdAt) {
+        Instant createdAt,
+        RecommendationReviewResponse analystReview) {
 
     public static AgentTriageResponse fromDomain(TriageRecommendation rec) {
         return new AgentTriageResponse(
@@ -40,6 +41,7 @@ public record AgentTriageResponse(
                 rec.representmentDraft(),
                 rec.citations(),
                 rec.stepTraces(),
-                rec.createdAt());
+                rec.createdAt(),
+                RecommendationReviewResponse.fromDomain(rec.analystReview()));
     }
 }
