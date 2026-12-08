@@ -90,9 +90,30 @@ public class AgentController {
                 .body(RecommendationReviewResponse.fromDomain(review));
     }
 
+    @GetMapping("/feedback-candidates")
+    public FeedbackCandidateListResponse listFeedbackCandidates() {
+        List<FeedbackCandidateResponse> items =
+                triageUseCase.listFeedbackCandidates().stream()
+                        .map(FeedbackCandidateResponse::fromDomain)
+                        .toList();
+        return new FeedbackCandidateListResponse(items);
+    }
+
+    @GetMapping("/analytics")
+    public AgentAnalyticsResponse getAnalytics() {
+        return AgentAnalyticsResponse.fromDomain(triageUseCase.computeAnalytics());
+    }
+
+    @PostMapping("/evals/export-candidates")
+    public EvalCandidateExportResponse exportEvalCandidates() {
+        return new EvalCandidateExportResponse(triageUseCase.exportEvalCandidates());
+    }
+
     @PostMapping("/evals/run")
-    public EvalSuiteReport runGoldenEvals() {
-        return evalHarnessUseCase.runGoldenSuite();
+    public EvalSuiteReport runGoldenEvals(@RequestBody(required = false) RunEvalsRequest request) {
+        boolean includeReviewedCases =
+                request != null && Boolean.TRUE.equals(request.includeReviewedCases());
+        return evalHarnessUseCase.runGoldenSuite(includeReviewedCases);
     }
 
     @PostMapping(path = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

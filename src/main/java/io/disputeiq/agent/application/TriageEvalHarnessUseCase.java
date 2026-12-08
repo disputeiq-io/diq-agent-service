@@ -3,6 +3,7 @@ package io.disputeiq.agent.application;
 import io.disputeiq.agent.domain.CitationRef;
 import io.disputeiq.agent.domain.EvalCaseResult;
 import io.disputeiq.agent.domain.EvalSuiteReport;
+import io.disputeiq.agent.domain.GoldenEvalCandidate;
 import io.disputeiq.agent.domain.TriageDecision;
 import io.disputeiq.agent.domain.TriageRecommendation;
 import io.disputeiq.platform.tenancy.TenantContext;
@@ -31,14 +32,27 @@ public class TriageEvalHarnessUseCase {
     }
 
     public EvalSuiteReport runGoldenSuite() {
+        return runGoldenSuite(false);
+    }
+
+    /**
+     * Executes the built-in 6-case golden suite, optionally appending sanitized tenant reviewed
+     * cases for continuous regression testing.
+     */
+    public EvalSuiteReport runGoldenSuite(boolean includeReviewedCases) {
         TenantId evalTenant =
                 TenantContext.current().orElse(TenantId.of("11111111-1111-1111-1111-111111111111"));
-        List<GoldenCase> goldenCases = buildGoldenDataset();
-        List<EvalCaseResult> results = new ArrayList<>(goldenCases.size());
+        List<GoldenCase> goldenCases = new ArrayList<>(buildGoldenDataset());
+        List<EvalCaseResult> results = new ArrayList<>();
 
         TenantContext.runWith(
                 evalTenant,
                 () -> {
+                    if (includeReviewedCases) {
+                        triageUseCase.exportEvalCandidates().stream()
+                                .map(TriageEvalHarnessUseCase::toGoldenCase)
+                                .forEach(goldenCases::add);
+                    }
                     for (GoldenCase gc : goldenCases) {
                         TriageRecommendation rec = triageUseCase.executeTriage(gc.command());
                         boolean matched = rec.decision() == gc.expectedDecision();
@@ -180,6 +194,25 @@ public class TriageEvalHarnessUseCase {
                                 1,
                                 List.of(
                                         "Refund credit ARN 7491029384 settled to cardholder account."))));
+    }
+
+    private static GoldenCase toGoldenCase(GoldenEvalCandidate candidate) {
+        int evidenceCount =
+                candidate.expectedDecision() == TriageDecision.REQUEST_MORE_EVIDENCE ? 0 : 1;
+        return new GoldenCase(
+                candidate.caseKey(),
+                candidate.expectedDecision(),
+                candidate.expectedRuleCode(),
+                new TriageCaseCommand(
+                        UUID.randomUUID(),
+                        candidate.caseKey(),
+                        candidate.reasonCode(),
+                        50000L,
+                        "USD",
+                        "Anonymized Merchant",
+                        candidate.scrubbedDraft(),
+                        evidenceCount,
+                        List.of(candidate.scrubbedDraft())));
     }
 
     private record GoldenCase(
