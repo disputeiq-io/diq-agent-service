@@ -201,6 +201,20 @@ public class JdbcAgentCheckpointRepository implements AgentCheckpointRepository 
 
     @Override
     @Transactional(readOnly = true)
+    public List<TriageRecommendation> findReviewedByTenant(TenantId tenantId) {
+        rlsContext.apply(jdbcClient, tenantId);
+        return jdbcClient
+                .sql(
+                        SELECT_RECOMMENDATION_WITH_REVIEW
+                                + " WHERE t.tenant_id = :tenantId AND r.id IS NOT NULL"
+                                + " ORDER BY r.submitted_at DESC")
+                .param("tenantId", tenantId.value())
+                .query(this::mapRow)
+                .list();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Optional<TriageRecommendation> findRecommendationById(
             TenantId tenantId, UUID recommendationId) {
         rlsContext.apply(jdbcClient, tenantId);

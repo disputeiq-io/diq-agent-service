@@ -7,8 +7,11 @@ LangGraph4j agentic AI triage microservice executing the 6-node stateful dispute
   - `POST /api/v1/agent/triage`: Execute the 6-node LangGraph4j pipeline and generate a cited representment draft.
   - `GET /api/v1/agent/recommendations`: List generated triage recommendations (filterable by `caseId`), including hydrated `analystReview` feedback when present.
   - `POST /api/v1/agent/recommendations/{recommendationId}/review`: Persist an analyst draft-diff review (`ACCEPTED_AS_IS`, `EDITED_BY_ANALYST`, or `REJECTED_LIABILITY_ACCEPTED`), scrub egress PII on `finalDraft`, and emit an atomic `ai.recommendation.reviewed.v1` outbox event.
+  - `GET /api/v1/agent/feedback-candidates`: List tenant-scoped `RESPONDED` accepted/edited HITL review paragraphs (defensively re-scrubbed via `PiiRedactor`) with suggested `PLAYBOOK-HITL-<shortId>` rule codes and titles for rulebook promotion.
+  - `POST /api/v1/agent/evals/export-candidates`: Export anonymized, PAN/PII-scrubbed `GoldenEvalCandidate` records derived from persisted tenant reviews.
+  - `POST /api/v1/agent/evals/run`: Execute the golden CI evaluation harness (decision accuracy, Recall@5, citation precision, groundedness), accepting optional `{ "includeReviewedCases": boolean }` to append sanitized tenant reviewed cases alongside the 6 built-in golden cases.
+  - `GET /api/v1/agent/analytics`: Return tenant-scoped AI triage, HITL review disposition counts, `analystEditRate`, average guardrail/confidence scores, and `estimatedTokensConsumed` (`totalRecommendations * 450`).
   - `POST /api/v1/agent/chat/stream` (`text/event-stream`): Stream grounded Case Copilot follow-up responses.
-  - `POST /api/v1/agent/evals/run`: Execute the golden CI evaluation harness (decision accuracy, Recall@5, citation precision, groundedness).
   - `GET /api/v1/system/info`: Service & Java 21 virtual-thread telemetry.
 
 ## Persistence & Row-Level Security

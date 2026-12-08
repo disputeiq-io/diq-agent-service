@@ -12,6 +12,8 @@ public interface AgentCheckpointRepository {
 
     List<TriageRecommendation> findByTenant(TenantId tenantId, UUID caseId);
 
+    List<TriageRecommendation> findReviewedByTenant(TenantId tenantId);
+
     Optional<TriageRecommendation> findRecommendationById(TenantId tenantId, UUID recommendationId);
 
     RecommendationReview saveReview(RecommendationReview review);

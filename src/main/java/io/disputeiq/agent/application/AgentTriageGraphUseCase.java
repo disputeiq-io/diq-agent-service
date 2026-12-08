@@ -1,8 +1,11 @@
 package io.disputeiq.agent.application;
 
+import io.disputeiq.agent.domain.AgentAnalytics;
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
 import io.disputeiq.agent.domain.AnalystFeedbackAction;
 import io.disputeiq.agent.domain.CitationRef;
+import io.disputeiq.agent.domain.FeedbackCandidate;
+import io.disputeiq.agent.domain.GoldenEvalCandidate;
 import io.disputeiq.agent.domain.GraphNodeName;
 import io.disputeiq.agent.domain.GraphStepTrace;
 import io.disputeiq.agent.domain.KnowledgeRetrievalPort;
@@ -188,6 +191,80 @@ public class AgentTriageGraphUseCase {
 
     public List<TriageRecommendation> listForCurrentTenant(UUID caseId) {
         return checkpointRepository.findByTenant(TenantContext.require(), caseId);
+    }
+
+    /** Returns PII-scrubbed accepted/edited RESPONDED reviews eligible for rulebook promotion. */
+    public List<FeedbackCandidate> listFeedbackCandidates() {
+        TenantId tenantId = TenantContext.require();
+        return checkpointRepository.findReviewedByTenant(tenantId).stream()
+                .filter(rec -> isFeedbackCandidate(rec.analystReview()))
+                .map(this::toFeedbackCandidate)
+                .toList();
+    }
+
+    /** Exports anonymized, PAN/PII-scrubbed golden evaluation candidates from tenant reviews. */
+    public List<GoldenEvalCandidate> exportEvalCandidates() {
+        TenantId tenantId = TenantContext.require();
+        return checkpointRepository.findReviewedByTenant(tenantId).stream()
+                .filter(rec -> rec.analystReview() != null)
+                .map(this::toGoldenEvalCandidate)
+                .toList();
+    }
+
+    /** Computes tenant-scoped AI triage, HITL review, guardrail, and token analytics. */
+    public AgentAnalytics computeAnalytics() {
+        TenantId tenantId = TenantContext.require();
+        return AgentAnalytics.fromRecommendations(
+                checkpointRepository.findByTenant(tenantId, null));
+    }
+
+    private static boolean isFeedbackCandidate(RecommendationReview review) {
+        return review != null
+                && review.targetState() == ReviewTargetState.RESPONDED
+                && (review.action() == AnalystFeedbackAction.ACCEPTED_AS_IS
+                        || review.action() == AnalystFeedbackAction.EDITED_BY_ANALYST);
+    }
+
+    private FeedbackCandidate toFeedbackCandidate(TriageRecommendation rec) {
+        RecommendationReview review = rec.analystReview();
+        String shortId = shortId(rec.recommendationId());
+        String cleanReason = piiRedactor.redact(rec.reasonCode()).redactedText();
+        String cleanParagraph = piiRedactor.redact(review.finalDraft()).redactedText();
+        return new FeedbackCandidate(
+                review.reviewId(),
+                rec.recommendationId(),
+                rec.caseId(),
+                cleanReason,
+                review.action(),
+                "PLAYBOOK-HITL-" + shortId,
+                "HITL Precedent: " + cleanReason + " [" + shortId + "]",
+                cleanParagraph,
+                review.charDelta(),
+                review.submittedAt());
+    }
+
+    private GoldenEvalCandidate toGoldenEvalCandidate(TriageRecommendation rec) {
+        RecommendationReview review = rec.analystReview();
+        String shortId = shortId(rec.recommendationId());
+        String cleanReason = piiRedactor.redact(rec.reasonCode()).redactedText();
+        String cleanDraft = piiRedactor.redact(review.finalDraft()).redactedText();
+        TriageDecision expectedDecision =
+                review.targetState() == ReviewTargetState.ACCEPTED_LIABILITY
+                        ? TriageDecision.ACCEPT_LIABILITY
+                        : TriageDecision.RECOMMEND_REPRESENTMENT;
+        String expectedRule =
+                rec.citations().isEmpty() ? "RULE-VISA-GENERAL" : rec.citations().get(0).ruleCode();
+        return new GoldenEvalCandidate(
+                "HITL-" + shortId,
+                cleanReason,
+                expectedDecision,
+                expectedRule,
+                cleanDraft,
+                review.action());
+    }
+
+    private static String shortId(UUID id) {
+        return id.toString().substring(0, 8).toUpperCase(Locale.ROOT);
     }
 
     public RecommendationReview recordReview(RecordRecommendationReviewCommand command) {
