@@ -39,3 +39,9 @@ diq:
   agent:
     knowledge-service-url: ${DIQ_KNOWLEDGE_SERVICE_URL:http://localhost:8084}
     daily-token-budget: ${DIQ_AGENT_DAILY_TOKEN_BUDGET:250000}
+  ai:
+    provider: ${DIQ_AI_PROVIDER:deterministic}
+    base-url: ${DIQ_AI_BASE_URL:http://localhost:11434}
+    model: ${DIQ_AI_MODEL:llama3.2}
+    api-key: ${DIQ_AI_API_KEY:}
+    timeout-seconds: ${DIQ_AI_TIMEOUT_SECONDS:10}

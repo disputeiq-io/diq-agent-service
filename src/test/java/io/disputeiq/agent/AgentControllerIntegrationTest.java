@@ -116,7 +116,7 @@ class AgentControllerIntegrationTest {
         TriageCaseRequest request =
                 new TriageCaseRequest(
                         caseId,
-                        "VROL-AGENT-9042",
+                        "CN-AGENT-9042",
                         "10.4-CARD-ABSENT-FRAUD",
                         48500L,
                         "USD",
@@ -140,9 +140,9 @@ class AgentControllerIntegrationTest {
         assertThat(triaged.getBody().stepTraces()).hasSize(6);
         assertThat(triaged.getBody().citations())
                 .extracting(c -> c.ruleCode())
-                .contains("RULE-VISA-10.4-CE30");
+                .contains("RULE-CN-10.4-CE30");
         assertThat(triaged.getBody().representmentDraft())
-                .contains("[RULE-VISA-10.4-CE30]")
+                .contains("[RULE-CN-10.4-CE30]")
                 .doesNotContain("4111-1111-1111-1111")
                 .doesNotContain("alice@alpha.example");
 
@@ -197,7 +197,7 @@ class AgentControllerIntegrationTest {
         CaseCopilotRequest copilotRequest =
                 new CaseCopilotRequest(
                         caseId,
-                        "VROL-AGENT-9042",
+                        "CN-AGENT-9042",
                         "10.4-CARD-ABSENT-FRAUD",
                         48500L,
                         "USD",
@@ -217,7 +217,7 @@ class AgentControllerIntegrationTest {
                 .contains("event:citations")
                 .contains("event:token")
                 .contains("event:done")
-                .contains("RULE-VISA-10.4-CE30")
+                .contains("RULE-CN-10.4-CE30")
                 .doesNotContain("4111-1111-1111-1111")
                 .doesNotContain("alice@alpha.example");
     }
@@ -273,7 +273,7 @@ class AgentControllerIntegrationTest {
                                 alpha,
                                 new TriageCaseRequest(
                                         caseId,
-                                        "VROL-REVIEW-101",
+                                        "CN-REVIEW-101",
                                         "10.4-CARD-ABSENT-FRAUD",
                                         48500L,
                                         "USD",
@@ -448,28 +448,28 @@ class AgentControllerIntegrationTest {
         AgentTriageResponse rec1 =
                 triageCase(
                         alpha,
-                        "VROL-HITL-1",
+                        "CN-HITL-1",
                         "10.4-CARD-ABSENT-FRAUD",
                         2,
                         List.of("Device fingerprint dfp_101 matched."));
         AgentTriageResponse rec2 =
                 triageCase(
                         alpha,
-                        "VROL-HITL-2",
+                        "CN-HITL-2",
                         "13.1-MERCHANDISE-NOT-RECEIVED",
                         1,
                         List.of("Signed carrier POD tracking confirmed."));
         AgentTriageResponse rec3 =
                 triageCase(
                         alpha,
-                        "VROL-HITL-3",
+                        "CN-HITL-3",
                         "12.6-DUPLICATE-PROCESSING",
                         1,
                         List.of("Duplicate settlement on same auth."));
         AgentTriageResponse betaRec =
                 triageCase(
                         beta,
-                        "VROL-BETA-1",
+                        "CN-BETA-1",
                         "10.4-CARD-ABSENT-FRAUD",
                         2,
                         List.of("Device fingerprint dfp_beta matched."));

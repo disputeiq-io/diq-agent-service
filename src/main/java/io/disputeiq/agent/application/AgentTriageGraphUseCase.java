@@ -4,6 +4,9 @@ import io.disputeiq.agent.domain.AgentAnalytics;
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
 import io.disputeiq.agent.domain.AnalystFeedbackAction;
 import io.disputeiq.agent.domain.CitationRef;
+import io.disputeiq.agent.domain.DraftGenerationPort;
+import io.disputeiq.agent.domain.DraftGenerationRequest;
+import io.disputeiq.agent.domain.DraftGenerationResult;
 import io.disputeiq.agent.domain.FeedbackCandidate;
 import io.disputeiq.agent.domain.GoldenEvalCandidate;
 import io.disputeiq.agent.domain.GraphNodeName;
@@ -24,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -44,6 +48,7 @@ public class AgentTriageGraphUseCase {
     private final GroundednessJudge groundednessJudge;
     private final TenantTokenBudget tokenBudget;
     private final Clock clock;
+    private final DraftGenerationPort draftGenerationPort;
 
     public AgentTriageGraphUseCase(
             KnowledgeRetrievalPort knowledgePort,
@@ -52,6 +57,24 @@ public class AgentTriageGraphUseCase {
             GroundednessJudge groundednessJudge,
             TenantTokenBudget tokenBudget,
             Clock clock) {
+        this(
+                knowledgePort,
+                checkpointRepository,
+                piiRedactor,
+                groundednessJudge,
+                tokenBudget,
+                clock,
+                request -> Optional.empty());
+    }
+
+    public AgentTriageGraphUseCase(
+            KnowledgeRetrievalPort knowledgePort,
+            AgentCheckpointRepository checkpointRepository,
+            PiiRedactor piiRedactor,
+            GroundednessJudge groundednessJudge,
+            TenantTokenBudget tokenBudget,
+            Clock clock,
+            DraftGenerationPort draftGenerationPort) {
         this.knowledgePort =
                 Objects.requireNonNull(knowledgePort, "knowledgePort must not be null");
         this.checkpointRepository =
@@ -62,6 +85,8 @@ public class AgentTriageGraphUseCase {
                 Objects.requireNonNull(groundednessJudge, "groundednessJudge must not be null");
         this.tokenBudget = Objects.requireNonNull(tokenBudget, "tokenBudget must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.draftGenerationPort =
+                Objects.requireNonNull(draftGenerationPort, "draftGenerationPort must not be null");
     }
 
     public TriageRecommendation executeTriage(TriageCaseCommand command) {
@@ -132,16 +157,18 @@ public class AgentTriageGraphUseCase {
                         assessment.traceSummary(),
                         3L));
 
-        String draft =
-                piiRedactor
-                        .redact(
-                                draftResponse(
-                                        command,
-                                        formattedAmount,
-                                        formattedRef(command),
-                                        primaryRule,
-                                        assessment))
-                        .redactedText();
+        Set<String> allowedRules =
+                effectiveCitations.stream().map(CitationRef::ruleCode).collect(Collectors.toSet());
+        DraftResult draftResult =
+                resolveDraft(
+                        command,
+                        formattedAmount,
+                        scrubbed,
+                        primaryRule,
+                        effectiveCitations,
+                        assessment,
+                        allowedRules);
+        String draft = draftResult.draft();
         traces.add(
                 new GraphStepTrace(
                         GraphNodeName.DRAFT_CITED_REPRESENTMENT.name(),
@@ -150,13 +177,13 @@ public class AgentTriageGraphUseCase {
                                 + assessment.decision().name()
                                 + " draft using prompt "
                                 + PROMPT_VERSION
-                                + " citing ["
+                                + " ("
+                                + draftResult.providerUsed()
+                                + ") citing ["
                                 + primaryRule.ruleCode()
                                 + "].",
                         18L));
 
-        Set<String> allowedRules =
-                effectiveCitations.stream().map(CitationRef::ruleCode).collect(Collectors.toSet());
         GroundednessJudge.Judgment judgment = groundednessJudge.evaluate(draft, allowedRules);
         traces.add(
                 new GraphStepTrace(
@@ -253,7 +280,7 @@ public class AgentTriageGraphUseCase {
                         ? TriageDecision.ACCEPT_LIABILITY
                         : TriageDecision.RECOMMEND_REPRESENTMENT;
         String expectedRule =
-                rec.citations().isEmpty() ? "RULE-VISA-GENERAL" : rec.citations().get(0).ruleCode();
+                rec.citations().isEmpty() ? "RULE-CN-GENERAL" : rec.citations().get(0).ruleCode();
         return new GoldenEvalCandidate(
                 "HITL-" + shortId,
                 cleanReason,
@@ -315,19 +342,61 @@ public class AgentTriageGraphUseCase {
                 : AnalystFeedbackAction.ACCEPTED_AS_IS;
     }
 
+    private DraftResult resolveDraft(
+            TriageCaseCommand command,
+            String formattedAmount,
+            ScrubbedContext scrubbed,
+            CitationRef primaryRule,
+            List<CitationRef> effectiveCitations,
+            GapAssessment assessment,
+            Set<String> allowedRules) {
+        Optional<DraftGenerationResult> llmResult =
+                draftGenerationPort.generateDraft(
+                        new DraftGenerationRequest(
+                                formattedRef(command),
+                                command.reasonCode(),
+                                formattedAmount,
+                                command.merchantName(),
+                                assessment.decision(),
+                                scrubbed.cleanClaim(),
+                                scrubbed.cleanEvidenceItems(),
+                                assessment.gaps(),
+                                effectiveCitations));
+        if (llmResult.isPresent() && !llmResult.get().draftText().isBlank()) {
+            String candidate = piiRedactor.redact(llmResult.get().draftText()).redactedText();
+            if (groundednessJudge.evaluate(candidate, allowedRules).passed()) {
+                return new DraftResult(candidate, llmResult.get().providerUsed());
+            }
+        }
+        String deterministic =
+                piiRedactor
+                        .redact(
+                                draftResponse(
+                                        command,
+                                        formattedAmount,
+                                        formattedRef(command),
+                                        primaryRule,
+                                        assessment))
+                        .redactedText();
+        return new DraftResult(deterministic, "deterministic");
+    }
+
     private ScrubbedContext scrubPii(TriageCaseCommand command) {
         RedactionResult claimResult = piiRedactor.redact(command.cardholderClaim());
         int redactions = claimResult.totalRedactions();
+        List<String> cleanItems = new ArrayList<>(command.evidenceSummaries().size());
         StringBuilder joined = new StringBuilder();
         for (String summary : command.evidenceSummaries()) {
             RedactionResult itemResult = piiRedactor.redact(summary);
             redactions += itemResult.totalRedactions();
+            cleanItems.add(itemResult.redactedText());
             if (!joined.isEmpty()) {
                 joined.append(" | ");
             }
             joined.append(itemResult.redactedText());
         }
-        return new ScrubbedContext(claimResult.redactedText(), joined.toString(), redactions);
+        return new ScrubbedContext(
+                claimResult.redactedText(), joined.toString(), List.copyOf(cleanItems), redactions);
     }
 
     private static GapAssessment assessEvidence(
@@ -492,7 +561,7 @@ public class AgentTriageGraphUseCase {
 
     private static CitationRef fallbackCitation(TriageCaseCommand command) {
         return new CitationRef(
-                "RULE-VISA-GENERAL",
+                "RULE-CN-GENERAL",
                 "Card Network Dispute General Adjudication Standard",
                 "Evaluate reason code " + command.reasonCode() + " compelling evidence.");
     }
@@ -515,7 +584,13 @@ public class AgentTriageGraphUseCase {
         return String.format(Locale.ROOT, "$%.2f %s", cents / 100.0d, curr);
     }
 
-    private record ScrubbedContext(String cleanClaim, String joinedEvidence, int totalRedactions) {}
+    private record ScrubbedContext(
+            String cleanClaim,
+            String joinedEvidence,
+            List<String> cleanEvidenceItems,
+            int totalRedactions) {}
+
+    private record DraftResult(String draft, String providerUsed) {}
 
     private record GapAssessment(
             TriageDecision decision, double confidence, List<String> gaps, String traceSummary) {}
