@@ -125,35 +125,35 @@ public class OpenAiCompatibleDraftGenerator implements DraftGenerationPort {
     }
 
     private String buildUserPrompt(DraftGenerationRequest request) {
-        String safeRef = piiRedactor.redact(request.caseReference()).redactedText();
-        String safeMerchant = piiRedactor.redact(request.merchantName()).redactedText();
-        String safeClaim = piiRedactor.redact(request.cardholderClaim()).redactedText();
+        String safeRef = scrub(request.caseReference());
+        String safeReasonCode = scrub(request.reasonCode());
+        String safeAmount = scrub(request.formattedAmount());
+        String safeMerchant = scrub(request.merchantName());
+        String safeClaim = scrub(request.cardholderClaim());
         String safeEvidence =
                 request.evidenceSummaries().stream()
-                        .map(item -> piiRedactor.redact(item).redactedText())
+                        .map(this::scrub)
                         .collect(Collectors.joining(" | "));
         String safeGaps =
-                request.evidenceGaps().stream()
-                        .map(gap -> piiRedactor.redact(gap).redactedText())
-                        .collect(Collectors.joining("; "));
+                request.evidenceGaps().stream().map(this::scrub).collect(Collectors.joining("; "));
         String citationsText =
                 request.citations().stream()
                         .map(
                                 c ->
                                         "["
-                                                + c.ruleCode()
+                                                + scrub(c.ruleCode())
                                                 + "] "
-                                                + piiRedactor.redact(c.title()).redactedText()
+                                                + scrub(c.title())
                                                 + ": "
-                                                + piiRedactor.redact(c.snippet()).redactedText())
+                                                + scrub(c.snippet()))
                         .collect(Collectors.joining("\n"));
 
         return "Case: "
                 + safeRef
                 + "\nReason Code: "
-                + request.reasonCode()
+                + safeReasonCode
                 + "\nAmount: "
-                + request.formattedAmount()
+                + safeAmount
                 + "\nMerchant: "
                 + safeMerchant
                 + "\nTarget Decision: "
@@ -166,6 +166,10 @@ public class OpenAiCompatibleDraftGenerator implements DraftGenerationPort {
                 + safeGaps
                 + "\nAllowed Citations:\n"
                 + citationsText;
+    }
+
+    private String scrub(String value) {
+        return piiRedactor.redact(value).redactedText();
     }
 
     private String sendChatRequest(String provider, String jsonBody)

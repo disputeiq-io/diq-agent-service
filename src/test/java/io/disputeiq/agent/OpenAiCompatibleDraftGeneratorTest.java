@@ -1,6 +1,7 @@
 package io.disputeiq.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -170,6 +171,81 @@ class OpenAiCompatibleDraftGeneratorTest {
         assertThat(result).isPresent();
         assertThat(result.get().draftText()).isEqualTo(llmDraft);
         assertThat(result.get().providerUsed()).isEqualTo("ollama");
+    }
+
+    @Test
+    void scrubsReasonCodeAmountAndCitationsBeforeOutboundLlmCall() throws IOException {
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        AtomicReference<String> capturedAuth = new AtomicReference<>();
+        AtomicInteger callCount = new AtomicInteger();
+        String expectedRule = "RULE-CN-10.4-CE30";
+        String llmDraft = "Draft grounded under [" + expectedRule + "] with no raw PII.";
+        String responseJson =
+                new ObjectMapper()
+                        .writeValueAsString(
+                                java.util.Map.of(
+                                        "choices",
+                                        List.of(
+                                                java.util.Map.of(
+                                                        "message",
+                                                        java.util.Map.of("content", llmDraft)))));
+        startServer(
+                "/v1/chat/completions", 200, responseJson, capturedBody, capturedAuth, callCount);
+
+        PiiRedactor redactor = new PiiRedactor();
+        OpenAiCompatibleDraftGenerator generator =
+                new OpenAiCompatibleDraftGenerator(
+                        new LlmProviderProperties("openai", baseUrl(), "gpt-4o-mini", "sk-test", 5),
+                        redactor,
+                        new GroundednessJudge(redactor),
+                        new ObjectMapper());
+
+        DraftGenerationRequest req =
+                new DraftGenerationRequest(
+                        "CN-4111-1111-1111-1111",
+                        "10.4-buyer@example.com-4111-1111-1111-1111",
+                        "$485.00 USD (415-555-0199)",
+                        "CloudScale",
+                        TriageDecision.RECOMMEND_REPRESENTMENT,
+                        "Claim summary",
+                        List.of("Evidence summary"),
+                        List.of(),
+                        List.of(
+                                new CitationRef(
+                                        expectedRule,
+                                        "Rule title for buyer@example.com",
+                                        "Snippet"),
+                                new CitationRef(
+                                        "RULE-4111-1111-1111-1111",
+                                        "Leak in ruleCode 415-555-0199",
+                                        "Snippet")));
+
+        Optional<DraftGenerationResult> result = generator.generateDraft(req);
+
+        assertThat(callCount.get()).isEqualTo(1);
+        assertThat(capturedBody.get())
+                .contains("****-****-****-1111")
+                .contains("[REDACTED_EMAIL]")
+                .contains("[REDACTED_PHONE]")
+                .doesNotContain("4111-1111-1111-1111")
+                .doesNotContain("buyer@example.com")
+                .doesNotContain("415-555-0199");
+        assertThat(result).isPresent();
+        assertThat(result.get().draftText()).isEqualTo(llmDraft);
+    }
+
+    @Test
+    void rejectsInvalidBaseUrlUriInProperties() {
+        assertThatThrownBy(
+                        () ->
+                                new LlmProviderProperties(
+                                        "openai", "not a valid uri", "gpt-4o-mini", "", 5))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(
+                        () ->
+                                new LlmProviderProperties(
+                                        "openai", "ftp://localhost:11434", "gpt-4o-mini", "", 5))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
