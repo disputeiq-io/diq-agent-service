@@ -14,15 +14,24 @@ LangGraph4j agentic AI triage microservice executing the 6-node stateful dispute
   - `POST /api/v1/agent/chat/stream` (`text/event-stream`): Stream grounded Case Copilot follow-up responses.
   - `GET /api/v1/system/info`: Service & Java 21 virtual-thread telemetry.
 
+## LLM Draft Provider & Guardrails
+
+- **Optional LLM Provider (`DraftGenerationPort` / `OpenAiCompatibleDraftGenerator`)**: Configured via `diq.ai.*` (`DIQ_AI_PROVIDER`, `DIQ_AI_BASE_URL`, `DIQ_AI_MODEL`, `DIQ_AI_API_KEY`, `DIQ_AI_TIMEOUT_SECONDS`). Defaults to `deterministic`.
+- **Supported Providers**: `deterministic` (built-in rulebook templates), `openai` (`POST /v1/chat/completions`), and `ollama` (`POST /api/chat`).
+- **Privacy & Groundedness Safety**: All claims, evidence, and metadata are scrubbed via `PiiRedactor` before any outbound HTTP call. LLM responses are checked with `PiiRedactor` and `GroundednessJudge` against retrieved `[RULE-CN-*]` citations; timeouts, non-2xx responses, PII leaks, or ungrounded drafts fall back safely to the deterministic grounded draft.
+
 ## Persistence & Row-Level Security
 
 - `triage_recommendation`, `agent_run_checkpoint`, `outbox_event`, and `recommendation_review` store tenant-scoped agent state (`V001`, `V003`).
 - `recommendation_review` enforces `(tenant_id, recommendation_id)` uniqueness and records analyst disposition, draft diff telemetry (`was_edited`, `char_delta`), scrubbed `final_draft`, and `reviewer_id`.
-- PostgreSQL migrations (`V002`, `V004`) enable and force Row-Level Security (`rec_review_tenant_isolation` on `recommendation_review`) bound to transaction-local `app.tenant_id`.
+- PostgreSQL migrations (`V002`, `V004`, `V005`) enable and force Row-Level Security (`rec_review_tenant_isolation` on `recommendation_review`) bound to transaction-local `app.tenant_id`, and `V005` migrates legacy rule code prefixes in `triage_recommendation` to `RULE-CN-*` under RLS tenant context.
 
-## Build & Verify
+## Build, Helm & Verify
 
 ```powershell
 Set-Location D:\Projects\disputeiq\diq-agent-service
-.\gradlew.bat check --no-daemon
+.\gradlew.bat spotlessApply check bootJar --no-daemon
+helm dependency build chart
+helm lint chart
+helm template diq-agent-service chart
 ```

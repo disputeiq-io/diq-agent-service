@@ -256,7 +256,7 @@ public class CaseCopilotUseCase {
 
     private static CitationRef fallbackCitation(CaseCopilotCommand command) {
         return new CitationRef(
-                "RULE-VISA-GENERAL",
+                "RULE-CN-GENERAL",
                 "Card Network Dispute Adjudication Guideline",
                 "Verify compelling evidence requirements for reason code " + command.reasonCode());
     }

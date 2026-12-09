@@ -59,41 +59,41 @@ public class RestClientKnowledgeRetrievalAdapter implements KnowledgeRetrievalPo
         if (code.startsWith("10.4")) {
             return List.of(
                     new CitationRef(
-                            "RULE-VISA-10.4-CE30",
+                            "RULE-CN-10.4-CE30",
                             "Reason Code 10.4 — Compelling Evidence 3.0 (CE 3.0) Remedy",
                             "Requires two prior undisputed transactions matching IP address, Device ID/Fingerprint, shipping address, or login ID."));
         }
         if (code.startsWith("13.1")) {
             return List.of(
                     new CitationRef(
-                            "RULE-VISA-13.1-POD",
+                            "RULE-CN-13.1-POD",
                             "Reason Code 13.1 — Merchandise/Services Not Received Representment",
                             "Requires carrier Proof of Delivery (POD) to AVS-verified address with recipient signature."));
         }
         if (code.startsWith("12.6")) {
             return List.of(
                     new CitationRef(
-                            "RULE-VISA-12.6-DUP",
+                            "RULE-CN-12.6-DUP",
                             "Reason Code 12.6 — Duplicate Processing & Remedies",
                             "Provide two distinct itemized invoices proving separate purchases or issue immediate credit reversal."));
         }
         if (code.startsWith("13.7")) {
             return List.of(
                     new CitationRef(
-                            "RULE-VISA-13.7-CANCEL",
+                            "RULE-CN-13.7-CANCEL",
                             "Reason Code 13.7 — Cancelled Merchandise/Services & Subscription Disclosure",
                             "Prove checkout disclosure agreement, 7-day renewal notice, and post-billing service usage."));
         }
         if (code.startsWith("13.6")) {
             return List.of(
                     new CitationRef(
-                            "RULE-VISA-13.6-CREDIT",
+                            "RULE-CN-13.6-CREDIT",
                             "Reason Code 13.6 — Credit Not Processed Return Policy Rules",
                             "Prove settled credit ARN or clearly disclosed non-refundable checkout policy."));
         }
         return List.of(
                 new CitationRef(
-                        "RULE-VISA-GENERAL",
+                        "RULE-CN-GENERAL",
                         "Card Network General Representment Standard",
                         "Provide merchant rebuttal records matching reason code requirements."));
     }

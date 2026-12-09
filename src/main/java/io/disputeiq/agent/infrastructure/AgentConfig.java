@@ -4,6 +4,7 @@ import io.disputeiq.agent.application.AgentTriageGraphUseCase;
 import io.disputeiq.agent.application.CaseCopilotUseCase;
 import io.disputeiq.agent.application.TriageEvalHarnessUseCase;
 import io.disputeiq.agent.domain.AgentCheckpointRepository;
+import io.disputeiq.agent.domain.DraftGenerationPort;
 import io.disputeiq.agent.domain.KnowledgeRetrievalPort;
 import io.disputeiq.platform.ai.GroundednessJudge;
 import io.disputeiq.platform.ai.TenantTokenBudget;
@@ -15,7 +16,7 @@ import org.springframework.context.annotation.Configuration;
 
 /** Infrastructure wiring for the 6-node triage graph, guardrails, token budgets, and CI evals. */
 @Configuration
-@EnableConfigurationProperties(AgentProperties.class)
+@EnableConfigurationProperties({AgentProperties.class, LlmProviderProperties.class})
 public class AgentConfig {
 
     @Bean
@@ -40,14 +41,16 @@ public class AgentConfig {
             PiiRedactor piiRedactor,
             GroundednessJudge groundednessJudge,
             TenantTokenBudget tokenBudget,
-            Clock clock) {
+            Clock clock,
+            DraftGenerationPort draftGenerationPort) {
         return new AgentTriageGraphUseCase(
                 knowledgePort,
                 checkpointRepository,
                 piiRedactor,
                 groundednessJudge,
                 tokenBudget,
-                clock);
+                clock,
+                draftGenerationPort);
     }
 
     @Bean

@@ -1,0 +1,11 @@
+apiVersion: v2
+name: diq-agent-service
+description: DisputeIQ LangGraph4j AI Triage, Drafting, and Case Copilot Service Helm chart.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+
+dependencies:
+  - name: diq-helm-library
+    version: 0.1.0
+    repository: file://../../diq-helm-library

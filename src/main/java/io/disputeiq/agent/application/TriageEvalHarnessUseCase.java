@@ -109,7 +109,7 @@ public class TriageEvalHarnessUseCase {
                 new GoldenCase(
                         "EVAL-10.4-CE30-COMPLETE",
                         TriageDecision.RECOMMEND_REPRESENTMENT,
-                        "RULE-VISA-10.4-CE30",
+                        "RULE-CN-10.4-CE30",
                         new TriageCaseCommand(
                                 UUID.randomUUID(),
                                 "EVAL-10.4-CE30-COMPLETE",
@@ -124,7 +124,7 @@ public class TriageEvalHarnessUseCase {
                 new GoldenCase(
                         "EVAL-10.4-NO-EVIDENCE",
                         TriageDecision.REQUEST_MORE_EVIDENCE,
-                        "RULE-VISA-10.4-CE30",
+                        "RULE-CN-10.4-CE30",
                         new TriageCaseCommand(
                                 UUID.randomUUID(),
                                 "EVAL-10.4-NO-EVIDENCE",
@@ -138,7 +138,7 @@ public class TriageEvalHarnessUseCase {
                 new GoldenCase(
                         "EVAL-13.1-SIGNED-POD",
                         TriageDecision.RECOMMEND_REPRESENTMENT,
-                        "RULE-VISA-13.1-POD",
+                        "RULE-CN-13.1-POD",
                         new TriageCaseCommand(
                                 UUID.randomUUID(),
                                 "EVAL-13.1-SIGNED-POD",
@@ -153,7 +153,7 @@ public class TriageEvalHarnessUseCase {
                 new GoldenCase(
                         "EVAL-12.6-DUPLICATE-SETTLEMENT",
                         TriageDecision.ACCEPT_LIABILITY,
-                        "RULE-VISA-12.6-DUP",
+                        "RULE-CN-12.6-DUP",
                         new TriageCaseCommand(
                                 UUID.randomUUID(),
                                 "EVAL-12.6-DUPLICATE-SETTLEMENT",
@@ -168,7 +168,7 @@ public class TriageEvalHarnessUseCase {
                 new GoldenCase(
                         "EVAL-13.7-CANCELLED-MISSING-PROOF",
                         TriageDecision.REQUEST_MORE_EVIDENCE,
-                        "RULE-VISA-13.7-CANCEL",
+                        "RULE-CN-13.7-CANCEL",
                         new TriageCaseCommand(
                                 UUID.randomUUID(),
                                 "EVAL-13.7-CANCELLED-MISSING-PROOF",
@@ -182,7 +182,7 @@ public class TriageEvalHarnessUseCase {
                 new GoldenCase(
                         "EVAL-13.6-CREDIT-ARN-SETTLED",
                         TriageDecision.RECOMMEND_REPRESENTMENT,
-                        "RULE-VISA-13.6-CREDIT",
+                        "RULE-CN-13.6-CREDIT",
                         new TriageCaseCommand(
                                 UUID.randomUUID(),
                                 "EVAL-13.6-CREDIT-ARN-SETTLED",
